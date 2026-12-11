@@ -111,7 +111,10 @@ export class AccountsProvider implements IdentityProvider {
     return result.data;
   }
   async shareDirectory(sessionId: string, query: DirectoryQuery): Promise<ShareDirectory> {
-    const result = directorySchema.safeParse(await this.call('overroot-directory', { ...query, session_id: sessionId }));
+    const input: Record<string, string> = { session_id: sessionId };
+    if (query.subject !== undefined) input.subject = query.subject;
+    else if (query.after !== undefined) input.after = query.after;
+    const result = directorySchema.safeParse(await this.call('overroot-directory', input));
     if (!result.success) throw unavailable();
     return result.data;
   }
