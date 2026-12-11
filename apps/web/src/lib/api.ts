@@ -8,6 +8,7 @@ import type {
   ProjectMember,
   PosterOptions,
   ProjectSummary,
+  ShareCandidate,
   SyncTexHighlight,
   Template,
   User
@@ -202,10 +203,17 @@ export class ApiClient {
     return this.request<{ members: ProjectMember[] }>(`/api/v1/projects/${encodeURIComponent(hash)}/members`);
   }
 
-  addMember(hash: string, username: string, role: 'editor' | 'viewer') {
+  listShareCandidates(hash: string, after?: string) {
+    const query = after === undefined ? '' : `?${new URLSearchParams({ after })}`;
+    return this.request<{ people: ShareCandidate[]; nextAfter: string | null }>(
+      `/api/v1/projects/${encodeURIComponent(hash)}/share-candidates${query}`
+    );
+  }
+
+  addMember(hash: string, subject: string, role: 'editor' | 'viewer') {
     return this.request<{ member: ProjectMember }>(`/api/v1/projects/${encodeURIComponent(hash)}/members`, {
       method: 'POST',
-      body: JSON.stringify({ username, role })
+      body: JSON.stringify({ subject, role })
     });
   }
 

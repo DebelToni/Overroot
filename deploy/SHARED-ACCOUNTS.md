@@ -55,6 +55,12 @@ The site private-admin server may fetch `GET /api/internal/admin/users` over loo
 
 The response is `{users:[{id,subject,username,displayName,isAdmin,createdAt}]}`, with null subject for unmapped legacy rows. `isAdmin` is local history/button information, not central service policy. This read-only adapter never returns password hashes, cookies/tokens, grant references or private project content, and sets no-store. It does not itself introspect a browser grant: the site private server must validate its owner-bound private session before proxying this fixed adapter. Do not expose this Host through public ingress or a browser-supplied target URL. Parent owns private adapter configuration, tailnet routing and probes; no host changes are installed by this source.
 
+## Project people picker
+
+Before releasing the people picker, the site-owned authority must have its `POST /api/accounts/overroot-directory` backchannel installed and verified. The picker uses the existing literal-loopback HTTP base, exact `Host: overroot.directory.internal`, the Overroot service key and the requester’s live, Overroot-bound grant with `use`. It has no public-host or WAN fallback. An unavailable directory fails sharing visibly without affecting sign-in or existing project memberships. Other account routes still use the issuer Host.
+
+Only a signed-in project owner can browse or add from the paged list. The picker shows names and account emails for Overroot-admitted accounts only; emails are unverified display context. The add request selects an immutable subject and checks their current admission again. An approved recipient who has never signed into Overroot gets a non-admin local projection and the selected project role in one transaction. Other memberships and existing identity links are unchanged. No email is written to Overroot storage by this flow.
+
 ## Runtime semantics
 
 Sign-in attempts are in-memory, capped at 1000, browser-bound and single-use, with 120-second expiry and S256 PKCE.

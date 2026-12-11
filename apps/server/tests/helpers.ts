@@ -3,7 +3,7 @@ import { buildApp as buildProductionApp, type BuildAppOptions } from '../src/app
 import type { AuthService } from '../src/auth.js';
 import { config } from '../src/config.js';
 import { unavailable } from '../src/identity.js';
-import type { IdentityGrant, IdentityProvider, Introspection } from '../src/identity.js';
+import type { DirectoryQuery, IdentityGrant, IdentityProvider, Introspection, ShareDirectory } from '../src/identity.js';
 import type { Database } from '../src/database.js';
 import type { UserRecord } from '../src/types.js';
 
@@ -11,12 +11,14 @@ export class MockIdentity implements IdentityProvider {
   readonly origin = 'https://accounts.toni.foo';
   get callback() { return `${config.publicUrl}/api/v1/auth/callback`; }
   readonly grants = new Map<string, IdentityGrant>();
+  readonly people = new Map<string, IdentityGrant['user']>();
   readonly codes = new Map<string, { grant: IdentityGrant; verifier: string }>();
   outage = false;
   calls = 0;
   grant(subject: string = randomUUID(), nickname = 'Member'): IdentityGrant {
     const grant: IdentityGrant = { service_id: 'overroot', role: 'member', permissions: ['use'], session_id: randomUUID(), expires_at: Math.floor(Date.now() / 1000) + 3600, user: { id: subject, nickname, email: 'member@example.test', approved: true as const } };
     this.grants.set(grant.session_id, grant);
+    this.people.set(grant.user.id, grant.user);
     return grant;
   }
   async exchange(code: string, verifier: string): Promise<IdentityGrant> {
@@ -30,6 +32,13 @@ export class MockIdentity implements IdentityProvider {
     if (this.outage) throw unavailable();
     const grant = this.grants.get(id);
     return grant ? { active: true, expires_at: grant.expires_at, service_id: grant.service_id, role: grant.role, permissions: grant.permissions, user: grant.user } : { active: false };
+  }
+  async shareDirectory(id: string, query: DirectoryQuery): Promise<ShareDirectory> {
+    if (this.outage) throw unavailable();
+    const actor = this.grants.get(id);
+    if (!actor?.permissions.includes('use')) return { active: false };
+    const people = [...this.people.values()].filter((person) => person.id !== actor.user.id && (!query.subject || person.id === query.subject));
+    return { active: true, people, next_after: null };
   }
   async revoke(id: string): Promise<void> {
     if (this.outage) throw unavailable();

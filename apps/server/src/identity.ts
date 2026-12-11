@@ -14,12 +14,21 @@ const grantSchema = z.object({ session_id: z.string().min(1).max(512), expires_a
 const introspectionSchema = z.discriminatedUnion('active', [z.object({ active: z.literal(false) }), z.object({ active: z.literal(true), expires_at: z.number().int().positive(), ...serviceFields, user: userSchema })]);
 export type IdentityGrant = z.infer<typeof grantSchema>;
 export type Introspection = z.infer<typeof introspectionSchema>;
+const directorySubject = z.string().min(1).max(256);
+const directorySchema = z.discriminatedUnion('active', [z.object({ active: z.literal(false) }), z.object({
+  active: z.literal(true),
+  people: z.array(z.object({ id: directorySubject, nickname: z.string().min(1).max(256), email: z.string().min(1).max(254) })).max(20),
+  next_after: directorySubject.nullable()
+})]);
+export type ShareDirectory = z.infer<typeof directorySchema>;
+export type DirectoryQuery = { after?: string; subject?: never } | { subject: string; after?: never };
 export interface IdentityProvider {
   readonly origin: string;
   readonly callback: string;
   exchange(code: string, verifier: string): Promise<IdentityGrant>;
   introspect(sessionId: string): Promise<Introspection>;
   revoke(sessionId: string): Promise<void>;
+  shareDirectory(sessionId: string, query: DirectoryQuery): Promise<ShareDirectory>;
 }
 
 export class AccountsProvider implements IdentityProvider {
@@ -51,6 +60,9 @@ export class AccountsProvider implements IdentityProvider {
 
   private call(endpoint: string, input: Record<string, string>): Promise<unknown> {
     const url = new URL(`/api/accounts/${endpoint}`, this.base);
+    const directory = endpoint === 'overroot-directory';
+    if (directory && (url.protocol !== 'http:' || !['127.0.0.1', '[::1]'].includes(url.hostname))) throw unavailable();
+    const responseLimit = directory ? 65_536 : 16_384;
     const request = url.protocol === 'https:' ? httpsRequest : httpRequest;
     const body = Buffer.from(JSON.stringify({ client_id: 'overroot', ...input }));
     // Native request preserves the issuer Host on a literal-loopback connection.
@@ -59,7 +71,7 @@ export class AccountsProvider implements IdentityProvider {
       const req = request(url, {
         method: 'POST', signal: AbortSignal.timeout(3000), maxHeaderSize: 16_384,
         headers: {
-          Host: new URL(this.origin).host, 'X-Accounts-Client-Key': this.secret,
+          Host: directory ? 'overroot.directory.internal' : new URL(this.origin).host, 'X-Accounts-Client-Key': this.secret,
           'Content-Type': 'application/json', 'Content-Length': body.length, Accept: 'application/json'
         }
       }, (response) => {
@@ -74,7 +86,7 @@ export class AccountsProvider implements IdentityProvider {
         const chunks: Buffer[] = [];
         response.on('data', (chunk: Buffer) => {
           size += chunk.length;
-          if (size > 16_384) {
+          if (size > responseLimit) {
             req.destroy(); response.destroy(); reject(unavailable());
           } else chunks.push(chunk);
         });
@@ -95,6 +107,14 @@ export class AccountsProvider implements IdentityProvider {
   }
   async introspect(sessionId: string): Promise<Introspection> {
     const result = introspectionSchema.safeParse(await this.call('introspect', { session_id: sessionId }));
+    if (!result.success) throw unavailable();
+    return result.data;
+  }
+  async shareDirectory(sessionId: string, query: DirectoryQuery): Promise<ShareDirectory> {
+    const input: Record<string, string> = { session_id: sessionId };
+    if (query.subject !== undefined) input.subject = query.subject;
+    else if (query.after !== undefined) input.after = query.after;
+    const result = directorySchema.safeParse(await this.call('overroot-directory', input));
     if (!result.success) throw unavailable();
     return result.data;
   }

@@ -1,4 +1,4 @@
-import { seedUser, login, humanHeaders } from './helpers.js';
+import { seedUser, login, humanHeaders, MockIdentity } from './helpers.js';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -14,6 +14,7 @@ interface Harness {
   context: AppContext;
   dir: string;
   adminToken: string;
+  provider: MockIdentity;
 }
 
 let harness: Harness | undefined;
@@ -22,10 +23,11 @@ beforeEach(async () => {
   const dir = await mkdtemp(join(tmpdir(), 'overroot-test-'));
   config.fakeCompiler = true;
   config.publicUrl = 'https://overroot.toni.foo';
-  const built = await buildApp({ databasePath: join(dir, 'test.sqlite3'), logger: false });
+  const provider = new MockIdentity();
+  const built = await buildApp({ databasePath: join(dir, 'test.sqlite3'), logger: false, identityProvider: provider });
   const admin = seedUser(built.context.db, 'admin', true);
-  const adminToken = login(built.context.auth, admin);
-  harness = { app: built.app, context: built.context, dir, adminToken };
+  const adminToken = login(built.context.auth, admin, provider);
+  harness = { app: built.app, context: built.context, dir, adminToken, provider };
 });
 
 afterEach(async () => {
@@ -76,23 +78,52 @@ describe('Overroot API', () => {
     expect(JSON.stringify(openapi).toLowerCase()).not.toContain('discovery');
   });
 
-  it('preserves project sharing for explicit identity projections', async () => {
-    const { app, context, adminToken } = harness!;
-    const friend = seedUser(context.db, 'friend', false);
-    const friendToken = login(context.auth, friend);
-
+  it('shares by selected subject before first sign-in and keeps the directory owner-only', async () => {
+    const { app, context, adminToken, provider } = harness!;
+    const sameName = seedUser(context.db, 'Alex', false);
+    const sameNameToken = login(context.auth, sameName, provider);
+    const selected = provider.grant('site-subject-for-selected-alex', 'Alex');
+    const revoked = provider.grant('revoked-subject', 'Revoked');
+    provider.people.delete(revoked.user.id);
     const created = await createProject(app, adminToken);
-    const shared = await app.inject({
-      method: 'POST',
-      url: `/api/v1/projects/${created.hash}/members`,
-      headers: bearer(adminToken),
-      payload: { username: 'friend', role: 'editor' }
-    });
+    const base = `/api/v1/projects/${created.hash}`;
+    const browse = (headers: Record<string, string>) => app.inject({ method: 'GET', url: `${base}/share-candidates`, headers });
+    const add = (subject: string, role = 'editor') => app.inject({ method: 'POST', url: `${base}/members`, headers: bearer(adminToken), payload: { subject, role } });
+    expect((await browse({})).statusCode).toBe(401);
+    expect((await browse(bearer(sameNameToken))).statusCode).not.toBe(200);
+    expect(context.db.get('SELECT user_id FROM external_identities WHERE subject = ?', selected.user.id)).toBeUndefined();
+    const list = await browse(bearer(adminToken));
+    expect(list.statusCode).toBe(200);
+    expect(list.headers['cache-control']).toBe('no-store');
+    expect(list.json()).toEqual({ people: [
+      { id: sameName.id, name: 'Alex', email: 'member@example.test', isMember: false },
+      { id: selected.user.id, name: 'Alex', email: 'member@example.test', isMember: false }
+    ], nextAfter: null });
+    expect((await add(revoked.user.id)).statusCode).toBe(404);
+    const shared = await add(selected.user.id);
     expect(shared.statusCode).toBe(201);
+    expect((await add(selected.user.id, 'viewer')).statusCode).toBe(409);
+    expect((await browse(bearer(adminToken))).json().people.find((person: { id: string }) => person.id === selected.user.id).isMember).toBe(true);
+    const { user, token } = context.auth.createSession(selected);
+    expect(user.id).toBe(shared.json().member.id);
+    expect(user.isAdmin).toBe(false);
+    expect((await browse(bearer(token))).statusCode).toBe(403);
+    const credential = await app.inject({ method: 'POST', url: `${base}/agents`, headers: bearer(adminToken), payload: { name: 'test agent' } });
+    expect(credential.statusCode).toBe(201);
+    expect((await browse(bearer(credential.json().access.password))).statusCode).toBe(403);
+    const projects = (token: string) => app.inject({ method: 'GET', url: '/api/v1/projects', headers: bearer(token) });
+    expect((await projects(token)).json().projects).toMatchObject([{ hash: created.hash, role: 'editor' }]);
+    expect((await projects(sameNameToken)).json().projects).toEqual([]);
+  });
 
-    const friendProjects = await app.inject({ method: 'GET', url: '/api/v1/projects', headers: bearer(friendToken) });
-    expect(friendProjects.statusCode).toBe(200);
-    expect(friendProjects.json().projects[0]).toMatchObject({ hash: created.hash, role: 'editor' });
+  it('limits directory requests before doing another directory lookup', async () => {
+    const { app, adminToken, provider } = harness!;
+    const created = await createProject(app, adminToken);
+    const lookup = vi.spyOn(provider, 'shareDirectory');
+    const browse = () => app.inject({ method: 'GET', url: `/api/v1/projects/${created.hash}/share-candidates`, headers: bearer(adminToken) });
+    for (let index = 0; index < 30; index++) expect((await browse()).statusCode).toBe(200);
+    expect((await browse()).statusCode).toBe(429);
+    expect(lookup).toHaveBeenCalledTimes(30);
   });
 
   it('gives agents project-scoped revision-safe file CRUD', async () => {
@@ -208,12 +239,12 @@ describe('Overroot API', () => {
   });
 
   it('lets editors compile their chosen source without changing a project default', async () => {
-    const { app, context, adminToken } = harness!;
+    const { app, context, adminToken, provider } = harness!;
     const editor = seedUser(context.db, 'compile-editor', false);
-    const editorToken = login(context.auth, editor);
+    const editorToken = login(context.auth, editor, provider);
     const project = await createProject(app, adminToken);
     const base = `/api/v1/projects/${project.hash}`;
-    expect((await app.inject({ method: 'POST', url: `${base}/members`, headers: bearer(adminToken), payload: { username: 'compile-editor', role: 'editor' } })).statusCode).toBe(201);
+    expect((await app.inject({ method: 'POST', url: `${base}/members`, headers: bearer(adminToken), payload: { subject: editor.id, role: 'editor' } })).statusCode).toBe(201);
     const source = await app.inject({ method: 'POST', url: `${base}/files`, headers: bearer(editorToken), payload: { path: 'chapters/other.tex', content: '\\documentclass{article}\\begin{document}Other\\end{document}' } });
     expect(source.statusCode).toBe(201);
     const compile = (filePath: string) => app.inject({ method: 'POST', url: `${base}/compile`, headers: bearer(editorToken), payload: { filePath } });

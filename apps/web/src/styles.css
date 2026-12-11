@@ -147,6 +147,25 @@ button:disabled { cursor: default; opacity: .42; }
 .modal__header h2 { margin-top: 9px; font-size: 25px; line-height: 1; letter-spacing: -.035em; }
 .modal__body { min-height: 0; overflow: auto; padding: 28px 24px 30px; }
 
+.share-people { display: grid; gap: 16px; }
+.share-picker { display: grid; gap: 12px; }
+.share-picker__group { min-width: 0; padding: 0; border: 0; }
+.share-picker__group > legend { margin-bottom: 8px; padding: 0; }
+.share-picker__list { max-height: 15rem; overflow: auto; overscroll-behavior: contain; border: 1px solid var(--line); border-radius: 8px; }
+.share-picker__person { min-height: 48px; display: flex; align-items: center; gap: 10px; padding: 6px 12px; cursor: pointer; }
+.share-picker__person + .share-picker__person { border-top: 1px solid var(--line); }
+.share-picker__person:has(input:not(:disabled)):hover { background: var(--surface); }
+.share-picker__person:has(input:checked) { background: var(--accent-soft); }
+.share-picker__person:has(input:disabled) { cursor: default; }
+.share-picker__person input { flex: 0 0 auto; margin: 0; accent-color: var(--accent); }
+.share-picker__identity { min-width: 0; flex: 1; display: grid; gap: 2px; overflow-wrap: anywhere; font-size: 13px; }
+.share-picker__identity > span, .share-picker__member, .share-picker__empty { color: var(--muted); font-size: 12px; }
+.share-picker__page { padding: 4px 12px; border-top: 1px solid var(--line); overflow-anchor: none; }
+.share-picker__actions { display: flex; align-items: end; justify-content: flex-end; gap: 10px; }
+.share-picker__actions .field { width: 120px; }
+.share-picker__actions .primary-button { min-height: 44px; }
+.share-people .rule-row strong { overflow-wrap: anywhere; }
+
 .template-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; padding: 0; border: 0; }
 .template-grid legend { grid-column: 1 / -1; margin-bottom: 3px; }
 .template-card { position: relative; min-height: 128px; display: flex; flex-direction: column; padding: 18px; border: 1px solid var(--line); cursor: pointer; }

@@ -57,7 +57,7 @@ Service approval and registered roles do not share projects or change their owne
 1. Select **New project** on the dashboard.
 2. Name it and choose a starting template.
 3. Open **Share** inside the project.
-4. Add the collaborator's exact Overroot handle (shown in their account control) as **Editor** or **Viewer**.
+4. Choose the collaborator by name and email, then add them as **Editor** or **Viewer**. The picker lists only people with current Overroot approval; they don’t have to sign in to Overroot first.
 5. The collaborator refreshes their dashboard and opens the shared project.
 
 Editors can work in the same text file simultaneously. Presence appears in the header, changes synchronize live, and **History** records who produced each saved revision.

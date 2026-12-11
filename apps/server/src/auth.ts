@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import type { FastifyRequest } from 'fastify';
 import type { Database } from './database.js';
 import { HttpError } from './errors.js';
-import type { IdentityGrant, IdentityProvider } from './identity.js';
+import type { DirectoryQuery, IdentityGrant, IdentityProvider } from './identity.js';
 import { projectAccess } from './permissions.js';
 import type { WebSocketTicket } from './websockets.js';
 import { randomToken, sha256 } from './security.js';
@@ -33,18 +33,22 @@ export class AuthService {
     }
   }
 
-  createSession(grant: IdentityGrant): { token: string; user: PublicUser; maxAge: number } {
+  // Call inside the same transaction that uses the local ID. Never match a nickname or email.
+  projectUser(account: { id: string; nickname: string }): UserRecord {
     this.assertMigrated();
+    const existing = this.db.get<UserRecord>('SELECT u.* FROM users u JOIN external_identities e ON e.user_id = u.id WHERE e.subject = ?', account.id);
+    if (existing) return existing;
+    const id = randomUUID();
+    const user = { id, username: `account-${id}`, display_name: account.nickname, password_hash: '', is_admin: 0, created_at: new Date().toISOString() };
+    this.db.run('INSERT INTO users (id, username, display_name, password_hash, is_admin, created_at) VALUES (?, ?, ?, ?, 0, ?)', id, user.username, user.display_name, '', user.created_at);
+    this.db.run('INSERT INTO external_identities (subject, user_id) VALUES (?, ?)', account.id, id);
+    return user;
+  }
+
+  createSession(grant: IdentityGrant): { token: string; user: PublicUser; maxAge: number } {
     if (grant.service_id !== 'overroot' || !grant.permissions.includes('use') || !grant.user.approved || grant.expires_at * 1000 <= Date.now()) throw new HttpError(401, 'Inactive account grant', 'inactive_grant');
     return this.db.transaction(() => {
-      let user = this.db.get<UserRecord>('SELECT u.* FROM users u JOIN external_identities e ON e.user_id = u.id WHERE e.subject = ?', grant.user.id);
-      if (!user) {
-        const id = randomUUID();
-        // An opaque unique local handle avoids any email/nickname-based identity matching.
-        user = { id, username: `account-${id}`, display_name: grant.user.nickname, password_hash: '', is_admin: 0, created_at: new Date().toISOString() };
-        this.db.run('INSERT INTO users (id, username, display_name, password_hash, is_admin, created_at) VALUES (?, ?, ?, ?, 0, ?)', id, user.username, user.display_name, '', user.created_at);
-        this.db.run('INSERT INTO external_identities (subject, user_id) VALUES (?, ?)', grant.user.id, id);
-      }
+      const user = this.projectUser(grant.user);
       const token = randomToken('or_session_');
       const now = new Date().toISOString();
       this.db.run('INSERT INTO sessions (token_hash, user_id, expires_at, last_seen_at, created_at, central_session_id) VALUES (?, ?, ?, ?, ?, ?)', sha256(token), user.id, new Date(grant.expires_at * 1000).toISOString(), now, now, grant.session_id);
@@ -109,6 +113,15 @@ export class AuthService {
     const actor = this.require(request);
     if (actor.type !== 'user') throw new HttpError(403, 'A human account is required', 'human_account_required');
     return actor;
+  }
+  async shareDirectory(actor: Extract<AuthActor, { type: 'user' }>, query: DirectoryQuery) {
+    const sql = 'SELECT central_session_id FROM sessions WHERE token_hash = ? AND user_id = ? AND expires_at > ?';
+    const session = () => this.db.get<{ central_session_id: string }>(sql, actor.sessionHash, actor.id, new Date().toISOString())?.central_session_id;
+    const sessionId = session();
+    if (!sessionId) throw new HttpError(401, 'Sign in again', 'inactive_grant');
+    const result = await this.identity.shareDirectory(sessionId, query);
+    if (!result.active || session() !== sessionId) throw new HttpError(401, 'Sign in again', 'inactive_grant');
+    return result;
   }
   async logout(actor: Extract<AuthActor, { type: 'user' }>): Promise<void> {
     const row = this.db.get<{ central_session_id: string }>('SELECT central_session_id FROM sessions WHERE token_hash = ?', actor.sessionHash);
