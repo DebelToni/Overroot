@@ -58,6 +58,28 @@ it('captures real HTTP Host, client key, methods and JSON bindings for all backc
     expect(capture.headers.origin).toBeUndefined();
   }
 });
+it('uses the dedicated directory Host and bounded subject lookup over real HTTP', async () => {
+  const captures: unknown[] = [];
+  const client = await provider((request, response) => {
+    const chunks: Buffer[] = [];
+    request.on('data', (chunk: Buffer) => chunks.push(chunk));
+    request.on('end', () => {
+      captures.push([request.url, request.headers.host, request.headers['x-accounts-client-key'], JSON.parse(Buffer.concat(chunks).toString())]);
+      response.end(JSON.stringify({ active: true, people: [{ id: 'target', nickname: 'Alex', email: 'alex@example.test' }], next_after: null }));
+    });
+  });
+  const directory = await client.shareDirectory('fixture-grant', { subject: 'target' });
+  expect(directory).toEqual({ active: true, people: [{ id: 'target', nickname: 'Alex', email: 'alex@example.test' }], next_after: null });
+  expect(captures).toEqual([['/api/accounts/overroot-directory', 'overroot.directory.internal', secret,
+    { client_id: 'overroot', session_id: 'fixture-grant', subject: 'target' }]]);
+});
+
+it('never sends a share-directory query over a WAN identity base', async () => {
+  await provider((_request, response) => response.end('{}'));
+  vi.stubEnv('OVERROOT_IDENTITY_BASE_URL', 'https://unused.invalid');
+  await expect(new AccountsProvider('https://overroot.example.test').shareDirectory('grant', {})).rejects.toMatchObject({ statusCode: 503 });
+});
+
 it.each([301, 302, 307, 400, 401, 403, 500])('rejects HTTP %i without following redirects or forwarding secrets', async (status) => {
   const paths: string[] = [];
   const client = await provider((request, response) => {

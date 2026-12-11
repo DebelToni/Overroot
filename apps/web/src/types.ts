@@ -108,6 +108,13 @@ export interface ProjectMember {
   addedAt: string;
 }
 
+export interface ShareCandidate {
+  id: string;
+  name: string;
+  email: string;
+  isMember: boolean;
+}
+
 export interface AgentCredential {
   id: string;
   name: string;

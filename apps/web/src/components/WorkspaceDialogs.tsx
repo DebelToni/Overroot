@@ -1,11 +1,13 @@
-import { Bot, Download, Eye, FileClock, KeyRound, Pencil, Plus, RotateCcw, Trash2, UserPlus } from 'lucide-react';
+import { Bot, Download, Eye, FileClock, KeyRound, Pencil, Plus, RotateCcw, Trash2 } from 'lucide-react';
 import { useEffect, useState, type FormEvent } from 'react';
 import type { ApiClient } from '../lib/api';
 import { fileSize, relativeTime } from '../lib/format';
-import type { AgentAccess, AgentCredential, FileRevision, ProjectDetail, ProjectFile, ProjectMember } from '../types';
+import type { AgentAccess, AgentCredential, FileRevision, ProjectDetail, ProjectFile } from '../types';
 import { CopyButton } from './CopyButton';
 import { InlineError, LoadingBlock } from './Feedback';
 import { Modal } from './Modal';
+
+export { ShareDialog } from './ShareDialog';
 
 export function NewFileDialog({ open, onClose, onCreate }: { open: boolean; onClose: () => void; onCreate: (path: string) => Promise<void> }) {
   const [path, setPath] = useState('section.tex');
@@ -38,26 +40,6 @@ export function FileActionsDialog({
       <button className="danger-button" type="button" disabled={busy} onClick={() => { if (confirm(`Delete ${file.path}?`)) void run(onDelete); }}><Trash2 size={14}/> Delete file</button>
     </div>
   </div></Modal>;
-}
-
-export function ShareDialog({ open, onClose, api, project }: { open: boolean; onClose: () => void; api: ApiClient; project: ProjectDetail }) {
-  const [members, setMembers] = useState<ProjectMember[]>([]); const [username, setUsername] = useState(''); const [role, setRole] = useState<'editor' | 'viewer'>('editor');
-  const [loading, setLoading] = useState(false); const [error, setError] = useState<string | null>(null);
-  async function load() { setLoading(true); setError(null); try { setMembers((await api.listMembers(project.hash)).members); } catch (reason) { setError(message(reason)); } finally { setLoading(false); } }
-  useEffect(() => { if (open) void load(); }, [open, project.hash]);
-  async function add(event: FormEvent) { event.preventDefault(); setError(null); try { await api.addMember(project.hash, username, role); setUsername(''); await load(); } catch (reason) { setError(message(reason)); } }
-  async function update(member: ProjectMember, nextRole: 'editor' | 'viewer') { await api.updateMember(project.hash, member.id, nextRole); await load(); }
-  async function remove(member: ProjectMember) { if (!confirm(`Remove ${member.username} from this project?`)) return; await api.removeMember(project.hash, member.id); await load(); }
-  return <Modal open={open} onClose={onClose} title="Share this project" eyebrow="People" size="large">
-    <p className="dialog-copy">Editors write and compile. Viewers follow changes and read the current PDF.</p>
-    {project.canManage && <form className="inline-form" onSubmit={add}><label className="field"><span>Username</span><input value={username} onChange={(event) => setUsername(event.target.value)} placeholder="friend" required/></label><label className="field field--select"><span>Access</span><select value={role} onChange={(event) => setRole(event.target.value as 'editor' | 'viewer')}><option value="editor">Editor</option><option value="viewer">Viewer</option></select></label><button className="primary-button" type="submit"><UserPlus size={14}/> Add</button></form>}
-    <InlineError message={error}/>
-    {loading ? <LoadingBlock/> : <div className="rule-list">{members.map((member) => <div className="rule-row" key={member.id}>
-      <span className="avatar">{member.username.slice(0, 2).toUpperCase()}</span><div><strong>{member.username}</strong><small>Added {relativeTime(member.addedAt)}</small></div>
-      {member.role === 'owner' || !project.canManage ? <span className="status-label">{member.role}</span> : <select className="compact-select" value={member.role} onChange={(event) => void update(member, event.target.value as 'editor' | 'viewer')}><option value="editor">Editor</option><option value="viewer">Viewer</option></select>}
-      {project.canManage && member.role !== 'owner' && <button className="icon-button icon-button--danger" type="button" onClick={() => void remove(member)} aria-label={`Remove ${member.username}`}><Trash2 size={14}/></button>}
-    </div>)}</div>}
-  </Modal>;
 }
 
 export function AgentDialog({ open, onClose, api, project }: { open: boolean; onClose: () => void; api: ApiClient; project: ProjectDetail }) {

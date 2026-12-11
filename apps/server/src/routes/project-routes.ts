@@ -11,11 +11,11 @@ import { posterOptionsSchema } from '../posters.js';
 import { safeUnzip } from '../safe-zip.js';
 import { randomToken, sha256 } from '../security.js';
 import { projectTemplates } from '../templates.js';
-import type { UserRecord } from '../types.js';
 
 const MAX_ZIP_BYTES = 25 * 1024 * 1024;
 const MAX_UNPACKED_BYTES = 60 * 1024 * 1024;
 const MAX_ARCHIVE_FILES = 500;
+const subjectId = z.string().min(1).max(256).refine((value) => [...value].every((char) => char.charCodeAt(0) >= 32 && char.charCodeAt(0) !== 127));
 
 export function registerProjectRoutes(app: FastifyInstance, context: AppContext): void {
   app.get('/api/v1/templates', async (request) => {
@@ -111,27 +111,44 @@ export function registerProjectRoutes(app: FastifyInstance, context: AppContext)
     };
   });
 
-  app.post('/api/v1/projects/:hash/members', async (request, reply) => {
-    const actor = context.auth.require(request);
+  app.get('/api/v1/projects/:hash/share-candidates', async (request) => {
+    const actor = context.auth.requireUser(request);
     const { hash } = z.object({ hash: z.string() }).parse(request.params);
+    requireOwner(projectAccess(context.db, actor, hash));
+    const { after } = z.strictObject({ after: subjectId.optional() }).parse(request.query);
+    const directory = await context.auth.shareDirectory(actor, { after });
     const access = projectAccess(context.db, actor, hash);
     requireOwner(access);
-    const input = z.object({ username: z.string(), role: z.enum(['editor', 'viewer']) }).parse(request.body);
-    const user = context.db.get<UserRecord>('SELECT * FROM users WHERE username = ?', input.username.trim());
-    if (!user) throw new HttpError(404, 'User not found', 'user_not_found');
-    if (user.id === access.project.owner_id) throw new HttpError(400, 'The owner role cannot be changed', 'owner_immutable');
-    context.db.run(
-      `INSERT INTO project_members (project_id, user_id, role, created_at) VALUES (?, ?, ?, ?)
-       ON CONFLICT(project_id, user_id) DO UPDATE SET role = excluded.role`,
-      access.project.id,
-      user.id,
-      input.role,
-      new Date().toISOString()
-    );
-    context.gateway.closeUserProject(user.id, access.project.id);
-    audit(context.db, access.project.id, actorIdentity(actor), 'member.saved', { username: user.username, role: input.role });
+    const existing = new Set(context.db.all<{ subject: string }>(
+      `SELECT e.subject FROM project_members pm JOIN external_identities e ON e.user_id = pm.user_id WHERE pm.project_id = ?`, access.project.id
+    ).map(({ subject }) => subject));
+    return { people: directory.people.map(({ id, nickname, email }) => ({ id, name: nickname, email, isMember: existing.has(id) })), nextAfter: directory.next_after };
+  });
+
+  app.post('/api/v1/projects/:hash/members', async (request, reply) => {
+    const actor = context.auth.requireUser(request);
+    const { hash } = z.object({ hash: z.string() }).parse(request.params);
+    requireOwner(projectAccess(context.db, actor, hash));
+    const input = z.strictObject({ subject: subjectId, role: z.enum(['editor', 'viewer']) }).parse(request.body);
+    const directory = await context.auth.shareDirectory(actor, { subject: input.subject });
+    const account = directory.people.find(({ id }) => id === input.subject);
+    if (!account) throw new HttpError(404, 'This person no longer has Overroot access.', 'user_not_found');
+    const access = projectAccess(context.db, actor, hash);
+    requireOwner(access);
+    const member = context.db.transaction(() => {
+      const user = context.auth.projectUser(account);
+      if (user.id === access.project.owner_id) throw new HttpError(400, 'The owner role cannot be changed', 'owner_immutable');
+      const addedAt = new Date().toISOString();
+      const added = context.db.run(
+        'INSERT INTO project_members (project_id, user_id, role, created_at) VALUES (?, ?, ?, ?) ON CONFLICT(project_id, user_id) DO NOTHING',
+        access.project.id, user.id, input.role, addedAt
+      );
+      if (!added.changes) throw new HttpError(409, 'This person is already a member.', 'already_member');
+      audit(context.db, access.project.id, actorIdentity(actor), 'member.saved', { username: user.username, role: input.role });
+      return { id: user.id, username: user.username, displayName: user.display_name, role: input.role, addedAt };
+    });
     context.events.emit(access.project.id, { type: 'members.changed' });
-    return reply.code(201).send({ member: { id: user.id, username: user.username, role: input.role } });
+    return reply.code(201).send({ member });
   });
 
   app.patch('/api/v1/projects/:hash/members/:userId', async (request) => {
