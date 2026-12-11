@@ -116,6 +116,16 @@ describe('Overroot API', () => {
     expect((await projects(sameNameToken)).json().projects).toEqual([]);
   });
 
+  it('limits directory requests before doing another directory lookup', async () => {
+    const { app, adminToken, provider } = harness!;
+    const created = await createProject(app, adminToken);
+    const lookup = vi.spyOn(provider, 'shareDirectory');
+    const browse = () => app.inject({ method: 'GET', url: `/api/v1/projects/${created.hash}/share-candidates`, headers: bearer(adminToken) });
+    for (let index = 0; index < 30; index++) expect((await browse()).statusCode).toBe(200);
+    expect((await browse()).statusCode).toBe(429);
+    expect(lookup).toHaveBeenCalledTimes(30);
+  });
+
   it('gives agents project-scoped revision-safe file CRUD', async () => {
     const { app, adminToken } = harness!;
     const project = await createProject(app, adminToken);

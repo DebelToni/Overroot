@@ -111,7 +111,7 @@ export function registerProjectRoutes(app: FastifyInstance, context: AppContext)
     };
   });
 
-  app.get('/api/v1/projects/:hash/share-candidates', async (request) => {
+  app.get('/api/v1/projects/:hash/share-candidates', { config: { rateLimit: { max: 30, timeWindow: '1 minute' } } }, async (request) => {
     const actor = context.auth.requireUser(request);
     const { hash } = z.object({ hash: z.string() }).parse(request.params);
     requireOwner(projectAccess(context.db, actor, hash));
@@ -125,7 +125,7 @@ export function registerProjectRoutes(app: FastifyInstance, context: AppContext)
     return { people: directory.people.map(({ id, nickname, email }) => ({ id, name: nickname, email, isMember: existing.has(id) })), nextAfter: directory.next_after };
   });
 
-  app.post('/api/v1/projects/:hash/members', async (request, reply) => {
+  app.post('/api/v1/projects/:hash/members', { config: { rateLimit: { max: 30, timeWindow: '1 minute' } } }, async (request, reply) => {
     const actor = context.auth.requireUser(request);
     const { hash } = z.object({ hash: z.string() }).parse(request.params);
     requireOwner(projectAccess(context.db, actor, hash));

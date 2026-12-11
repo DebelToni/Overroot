@@ -3,6 +3,7 @@ import { readFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import cors from '@fastify/cors';
 import multipart from '@fastify/multipart';
+import rateLimit from '@fastify/rate-limit';
 import fastifyStatic from '@fastify/static';
 import Fastify from 'fastify';
 import { ZodError } from 'zod';
@@ -122,6 +123,11 @@ export async function buildApp(options: BuildAppOptions = {}) {
     return reply.type('text/markdown').send(await readFile(path, 'utf8'));
   });
 
+  await app.register(rateLimit, {
+    global: false,
+    cache: 4096,
+    errorResponseBuilder: () => new HttpError(429, 'Too many sharing requests. Try again shortly.', 'rate_limited')
+  });
   registerInternalAdminRoutes(app, context);
   registerAuthRoutes(app, context);
   registerProjectRoutes(app, context);
